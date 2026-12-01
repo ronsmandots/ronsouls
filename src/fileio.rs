@@ -29,12 +29,15 @@ pub fn with_default_extension(mut path: PathBuf) -> PathBuf {
     path
 }
 
-/// Expand a leading `~` to the home directory.
+/// Expand a leading `~` to the home directory (`HOME`, or `USERPROFILE` on Windows).
 pub fn expand_tilde(s: &str) -> PathBuf {
-    if s == "~" || s.starts_with("~/") {
-        if let Some(home) = std::env::var_os("HOME") {
+    let rest = s
+        .strip_prefix("~/")
+        .or_else(|| s.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    if s == "~" || rest.is_some() {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
             let mut p = PathBuf::from(home);
-            if let Some(rest) = s.strip_prefix("~/") {
+            if let Some(rest) = rest {
                 p.push(rest);
             }
             return p;

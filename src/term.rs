@@ -1,49 +1,36 @@
 //! Minimal terminal handling using only the standard library.
 //!
-//! Raw mode and window size go through the `stty` utility (present on Linux
-//! and macOS). Input is read byte by byte on a background thread and each
-//! byte is stamped with the millisecond it arrived, so typed characters get
-//! the time they were actually pressed, not the time the editor got to them.
+//! Raw mode and window size are platform specific: `stty` on Unix
+//! (`sys_unix.rs`) and a few kernel32 calls on Windows (`sys_windows.rs`).
+//! Everything else is shared. Input is read byte by byte on a background
+//! thread and each byte is stamped with the millisecond it arrived, so typed
+//! characters get the time they were actually pressed, not the time the editor
+//! got to them.
 
 use crate::timefmt;
 use std::io::{self, Read, Write};
 use std::panic;
-use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
-static SAVED_MODE: OnceLock<String> = OnceLock::new();
+#[cfg(unix)]
+#[path = "sys_unix.rs"]
+mod sys;
 
-fn stty(args: &[&str]) -> io::Result<std::process::Output> {
-    Command::new("stty")
-        .args(args)
-        .stdin(Stdio::inherit())
-        .output()
-}
+#[cfg(windows)]
+#[path = "sys_windows.rs"]
+mod sys;
+
+#[cfg(not(any(unix, windows)))]
+compile_error!("ronsouls supports Unix and Windows terminals only");
 
 /// Puts the terminal in raw mode on the alternate screen; restores on drop.
 pub struct RawMode;
 
 impl RawMode {
     pub fn enable() -> io::Result<RawMode> {
-        let out = stty(&["-g"])?;
-        if !out.status.success() {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                "standard input is not a terminal",
-            ));
-        }
-        let saved = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let _ = SAVED_MODE.set(saved);
-        let raw = stty(&["raw", "-echo"])?;
-        if !raw.status.success() {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                "could not switch the terminal to raw mode",
-            ));
-        }
+        sys::enable_raw()?;
         let mut o = io::stdout();
         o.write_all(b"\x1b[?1049h\x1b[2J")?;
         o.flush()?;
@@ -68,27 +55,12 @@ fn restore() {
     let mut o = io::stdout();
     let _ = o.write_all(b"\x1b[?25h\x1b[?1049l");
     let _ = o.flush();
-    if let Some(saved) = SAVED_MODE.get() {
-        let _ = stty(&[saved]);
-    }
+    sys::restore_mode();
 }
 
 /// (rows, columns); falls back to 24x80 if the size cannot be read.
 pub fn size() -> (usize, usize) {
-    if let Ok(out) = stty(&["size"]) {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            let mut it = text.split_whitespace();
-            if let (Some(r), Some(c)) = (it.next(), it.next()) {
-                if let (Ok(r), Ok(c)) = (r.parse::<usize>(), c.parse::<usize>()) {
-                    if r > 0 && c > 0 {
-                        return (r, c);
-                    }
-                }
-            }
-        }
-    }
-    (24, 80)
+    sys::size()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +95,12 @@ impl Input {
             let mut b = [0u8; 1];
             loop {
                 match stdin.read(&mut b) {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        if sys::EOF_IS_FINAL {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
                     Ok(_) => {
                         if tx.send((b[0], timefmt::now_ms())).is_err() {
                             break;

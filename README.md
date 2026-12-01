@@ -18,8 +18,15 @@ cargo build --release
 ./target/release/ronsouls notes.ron
 ```
 
-Needs Linux or macOS and a terminal; raw mode and window size go through the
-`stty` utility. Windows is not supported yet.
+Works on Linux, macOS and Windows 10 or newer, in a real terminal (Windows
+Terminal, PowerShell, cmd). On Unix, raw mode and window size go through the
+`stty` utility. On Windows the console is switched to ANSI/virtual-terminal
+mode with a few kernel32 calls, so keys and drawing use the same escape
+sequences as on Unix. See `src/sys_unix.rs` and `src/sys_windows.rs`.
+
+The Windows build is checked by CI (`.github/workflows/ci.yml`) but has only
+been compile-checked, not run interactively, by its author so far. If a key
+or the display misbehaves in your Windows console, please open an issue.
 
 ## Keys
 
