@@ -1,0 +1,11 @@
+[package]
+name = "ronsouls"
+version = "0.1.0"
+edition = "2021"
+description = "A terminal text editor whose .ron format records the exact millisecond every character was written"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
